@@ -2,48 +2,104 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 
+# ---------------------------------------------------------
+# PAGE CONFIGURATION
+# ---------------------------------------------------------
 st.set_page_config(
-    page_title="Revenue & Profit Decision Dashboard",
+    page_title="Revenue & Profit Analytics",
     page_icon="📊",
     layout="wide",
+    initial_sidebar_state="expanded"
 )
 
+
+# ---------------------------------------------------------
+# LOAD DATA
+# ---------------------------------------------------------
 @st.cache_data
 def load_data():
     df = pd.read_csv("data.csv", parse_dates=["order_date"])
-    df["profit_margin"] = df["profit"] / df["revenue"].replace(0, pd.NA)
+
+    # Calculate profit margin
+    df["profit_margin"] = (
+        df["profit"] / df["revenue"].replace(0, pd.NA)
+    )
+
     return df
+
 
 df = load_data()
 
+
+# ---------------------------------------------------------
+# HEADER
+# ---------------------------------------------------------
 st.title("📊 Revenue & Profit Decision Dashboard")
-st.subheader("Recurring question: Which products and regions are driving revenue and profit, and where should I focus next?")
 
 st.markdown(
-    "Use the filters to isolate a period, region, or category. "
-    "The recommendation at the bottom updates with your selection."
+    """
+    ### Recurring Business Question
+
+    **Which products and regions are driving revenue and profit,
+    and where should I focus next?**
+
+    Use the filters to identify high-performing markets, profitable
+    categories and products that may require attention.
+    """
 )
 
-# ---------------- Sidebar filters ----------------
-st.sidebar.header("Filters")
+st.divider()
 
+
+# ---------------------------------------------------------
+# SIDEBAR FILTERS
+# ---------------------------------------------------------
+st.sidebar.title("🎛️ Dashboard Filters")
+
+st.sidebar.markdown(
+    "Use these filters to focus the analysis on the period and "
+    "business segments you want to investigate."
+)
+
+# Date filter
 min_date = df["order_date"].min().date()
 max_date = df["order_date"].max().date()
+
 date_range = st.sidebar.date_input(
-    "Date range", value=(min_date, max_date), min_value=min_date, max_value=max_date
+    "📅 Date Range",
+    value=(min_date, max_date),
+    min_value=min_date,
+    max_value=max_date
 )
 
+# Region filter
 regions = st.sidebar.multiselect(
-    "Region", sorted(df["region"].unique()), default=sorted(df["region"].unique())
-)
-categories = st.sidebar.multiselect(
-    "Category", sorted(df["category"].unique()), default=sorted(df["category"].unique())
+    "🌍 Region",
+    options=sorted(df["region"].unique()),
+    default=sorted(df["region"].unique())
 )
 
+# Category filter
+categories = st.sidebar.multiselect(
+    "📦 Category",
+    options=sorted(df["category"].unique()),
+    default=sorted(df["category"].unique())
+)
+
+
+# ---------------------------------------------------------
+# APPLY FILTERS
+# ---------------------------------------------------------
 if len(date_range) == 2:
-    start_date, end_date = date_range
+
+    start_date = date_range[0]
+    end_date = date_range[1]
+
 else:
-    start_date, end_date = min_date, max_date
+
+    start_date = min_date
+    end_date = max_date
+
 
 filtered = df[
     (df["order_date"].dt.date >= start_date)
@@ -52,28 +108,87 @@ filtered = df[
     & (df["category"].isin(categories))
 ].copy()
 
+
+# ---------------------------------------------------------
+# EMPTY DATA CHECK
+# ---------------------------------------------------------
 if filtered.empty:
-    st.warning("No records match these filters. Expand the date range or selections.")
+
+    st.warning(
+        "⚠️ No records match the selected filters. "
+        "Please expand the date range or select additional regions/categories."
+    )
+
     st.stop()
 
-# ---------------- KPIs ----------------
-revenue = filtered["revenue"].sum()
-profit = filtered["profit"].sum()
-units = filtered["units"].sum()
-margin = profit / revenue if revenue else 0
 
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Revenue", f"₹{revenue:,.0f}")
-c2.metric("Profit", f"₹{profit:,.0f}")
-c3.metric("Profit Margin", f"{margin:.1%}")
-c4.metric("Units Sold", f"{units:,}")
+# ---------------------------------------------------------
+# KPI CALCULATIONS
+# ---------------------------------------------------------
+total_revenue = filtered["revenue"].sum()
+total_profit = filtered["profit"].sum()
+total_units = filtered["units"].sum()
+
+profit_margin = (
+    total_profit / total_revenue
+    if total_revenue != 0
+    else 0
+)
+
+
+# ---------------------------------------------------------
+# KPI CARDS
+# ---------------------------------------------------------
+st.subheader("📌 Key Performance Indicators")
+
+col1, col2, col3, col4 = st.columns(4)
+
+with col1:
+
+    st.metric(
+        label="💰 Revenue",
+        value=f"₹{total_revenue:,.0f}"
+    )
+
+with col2:
+
+    st.metric(
+        label="📈 Profit",
+        value=f"₹{total_profit:,.0f}"
+    )
+
+with col3:
+
+    st.metric(
+        label="📊 Profit Margin",
+        value=f"{profit_margin:.1%}"
+    )
+
+with col4:
+
+    st.metric(
+        label="📦 Units Sold",
+        value=f"{total_units:,}"
+    )
+
 
 st.divider()
 
-# ---------------- Trends ----------------
+
+# ---------------------------------------------------------
+# MONTHLY PERFORMANCE
+# ---------------------------------------------------------
+st.subheader("📈 Revenue & Profit Trend")
+
 monthly = (
-    filtered.assign(month=filtered["order_date"].dt.to_period("M").dt.to_timestamp())
-    .groupby("month", as_index=False)[["revenue", "profit"]]
+    filtered
+    .assign(
+        month=filtered["order_date"]
+        .dt.to_period("M")
+        .dt.to_timestamp()
+    )
+    .groupby("month", as_index=False)
+    [["revenue", "profit"]]
     .sum()
 )
 
@@ -82,91 +197,278 @@ fig_trend = px.line(
     x="month",
     y=["revenue", "profit"],
     markers=True,
-    title="Monthly Revenue and Profit",
-    labels={"value": "Amount (₹)", "month": "Month", "variable": "Metric"},
+    labels={
+        "month": "Month",
+        "value": "Amount (₹)",
+        "variable": "Metric"
+    }
 )
-fig_trend.update_layout(legend_title_text="")
-st.plotly_chart(fig_trend, use_container_width=True)
 
-# ---------------- Regional + category views ----------------
-left, right = st.columns(2)
-
-region_perf = (
-    filtered.groupby("region", as_index=False)
-    .agg(revenue=("revenue","sum"), profit=("profit","sum"), units=("units","sum"))
-    .sort_values("revenue", ascending=False)
+fig_trend.update_layout(
+    legend_title_text="",
+    hovermode="x unified"
 )
-region_perf["margin"] = region_perf["profit"] / region_perf["revenue"]
 
-with left:
+st.plotly_chart(
+    fig_trend,
+    use_container_width=True
+)
+
+
+# ---------------------------------------------------------
+# REGION + CATEGORY ANALYSIS
+# ---------------------------------------------------------
+left_column, right_column = st.columns(2)
+
+
+# ---------------------------------------------------------
+# REGION
+# ---------------------------------------------------------
+region_performance = (
+    filtered
+    .groupby("region", as_index=False)
+    .agg(
+        revenue=("revenue", "sum"),
+        profit=("profit", "sum"),
+        units=("units", "sum")
+    )
+)
+
+region_performance["margin"] = (
+    region_performance["profit"]
+    / region_performance["revenue"]
+)
+
+region_performance = region_performance.sort_values(
+    "revenue",
+    ascending=False
+)
+
+
+with left_column:
+
+    st.subheader("🌍 Revenue by Region")
+
     fig_region = px.bar(
-        region_perf, x="region", y="revenue", color="profit",
-        title="Revenue by Region",
-        labels={"revenue": "Revenue (₹)", "profit": "Profit (₹)"}
+        region_performance,
+        x="region",
+        y="revenue",
+        text_auto=".2s",
+        labels={
+            "region": "Region",
+            "revenue": "Revenue (₹)"
+        }
     )
-    st.plotly_chart(fig_region, use_container_width=True)
 
-category_perf = (
-    filtered.groupby("category", as_index=False)
-    .agg(revenue=("revenue","sum"), profit=("profit","sum"), units=("units","sum"))
-    .sort_values("revenue", ascending=False)
-)
-category_perf["margin"] = category_perf["profit"] / category_perf["revenue"]
-
-with right:
-    fig_cat = px.bar(
-        category_perf, x="category", y="profit", color="margin",
-        title="Profit by Category",
-        labels={"profit": "Profit (₹)", "margin": "Profit Margin"}
+    st.plotly_chart(
+        fig_region,
+        use_container_width=True
     )
-    st.plotly_chart(fig_cat, use_container_width=True)
 
-# ---------------- Product decision view ----------------
-product_perf = (
-    filtered.groupby("product", as_index=False)
-    .agg(revenue=("revenue","sum"), profit=("profit","sum"), units=("units","sum"))
-    .sort_values("revenue", ascending=False)
+
+# ---------------------------------------------------------
+# CATEGORY
+# ---------------------------------------------------------
+category_performance = (
+    filtered
+    .groupby("category", as_index=False)
+    .agg(
+        revenue=("revenue", "sum"),
+        profit=("profit", "sum"),
+        units=("units", "sum")
+    )
 )
-product_perf["margin"] = product_perf["profit"] / product_perf["revenue"]
 
-st.subheader("Top Products by Revenue")
-top_products = product_perf.head(10)
+category_performance["margin"] = (
+    category_performance["profit"]
+    / category_performance["revenue"]
+)
+
+category_performance = category_performance.sort_values(
+    "profit",
+    ascending=False
+)
+
+
+with right_column:
+
+    st.subheader("📦 Profit by Category")
+
+    fig_category = px.bar(
+        category_performance,
+        x="category",
+        y="profit",
+        text_auto=".2s",
+        labels={
+            "category": "Category",
+            "profit": "Profit (₹)"
+        }
+    )
+
+    st.plotly_chart(
+        fig_category,
+        use_container_width=True
+    )
+
+
+# ---------------------------------------------------------
+# TOP PRODUCTS
+# ---------------------------------------------------------
+st.subheader("🏆 Top Products by Revenue")
+
+product_performance = (
+    filtered
+    .groupby("product", as_index=False)
+    .agg(
+        revenue=("revenue", "sum"),
+        profit=("profit", "sum"),
+        units=("units", "sum")
+    )
+)
+
+product_performance["margin"] = (
+    product_performance["profit"]
+    / product_performance["revenue"]
+)
+
+top_products = (
+    product_performance
+    .sort_values("revenue", ascending=False)
+    .head(10)
+)
+
+
 fig_products = px.bar(
     top_products.sort_values("revenue"),
-    x="revenue", y="product", orientation="h",
-    color="margin",
-    title="Top 10 Products",
-    labels={"revenue": "Revenue (₹)", "margin": "Profit Margin"}
+    x="revenue",
+    y="product",
+    orientation="h",
+    text_auto=".2s",
+    labels={
+        "revenue": "Revenue (₹)",
+        "product": "Product"
+    }
 )
-st.plotly_chart(fig_products, use_container_width=True)
 
-# ---------------- Decision summary ----------------
-best_region = region_perf.iloc[0]
-best_category = category_perf.iloc[0]
-low_margin_product = product_perf.sort_values("margin").iloc[0]
+st.plotly_chart(
+    fig_products,
+    use_container_width=True
+)
 
-st.subheader("🎯 Decision summary")
+
+# ---------------------------------------------------------
+# DECISION SUMMARY
+# ---------------------------------------------------------
+st.divider()
+
+st.subheader("🎯 Decision Summary")
+
+
+best_region = region_performance.iloc[0]
+
+best_category = category_performance.iloc[0]
+
+lowest_margin_product = (
+    product_performance
+    .sort_values("margin")
+    .iloc[0]
+)
+
+
+summary_col1, summary_col2, summary_col3 = st.columns(3)
+
+
+with summary_col1:
+
+    st.info(
+        f"""
+        **🌍 Focus Region**
+
+        **{best_region['region']}**
+
+        Revenue:
+        ₹{best_region['revenue']:,.0f}
+
+        Profit Margin:
+        {best_region['margin']:.1%}
+        """
+    )
+
+
+with summary_col2:
+
+    st.success(
+        f"""
+        **📦 Leading Category**
+
+        **{best_category['category']}**
+
+        Revenue:
+        ₹{best_category['revenue']:,.0f}
+
+        Profit:
+        ₹{best_category['profit']:,.0f}
+        """
+    )
+
+
+with summary_col3:
+
+    st.warning(
+        f"""
+        **⚠️ Watchlist Product**
+
+        **{lowest_margin_product['product']}**
+
+        Margin:
+        {lowest_margin_product['margin']:.1%}
+
+        Review pricing, discount or cost.
+        """
+    )
+
+
 st.markdown(
-    f"""
-**Focus:** **{best_region['region']}** is the strongest revenue region in the selected period, "
-    f"with **₹{best_region['revenue']:,.0f} revenue** and **{best_region['margin']:.1%} margin**.
+    """
+    ### Recommended Action
 
-**Category:** **{best_category['category']}** contributes the most revenue among the selected categories.
-
-**Watchlist:** **{low_margin_product['product']}** has the lowest product margin in the filtered set "
-    f"({low_margin_product['margin']:.1%}). Review pricing, discounts, or cost before increasing its volume.
-
-**Next action:** Prioritize the strongest region/category combination while investigating low-margin products.
-"""
+    Prioritize the strongest-performing region and category while
+    reviewing low-margin products before increasing their sales volume.
+    """
 )
 
-st.subheader("Filtered data")
-csv = filtered.to_csv(index=False).encode("utf-8")
+
+# ---------------------------------------------------------
+# FILTERED DATA
+# ---------------------------------------------------------
+with st.expander("🔎 View Filtered Data"):
+
+    st.dataframe(
+        filtered,
+        use_container_width=True,
+        hide_index=True
+    )
+
+
+# ---------------------------------------------------------
+# DOWNLOAD
+# ---------------------------------------------------------
+csv_data = filtered.to_csv(index=False).encode("utf-8")
+
 st.download_button(
-    "⬇️ Download filtered CSV",
-    data=csv,
+    label="⬇️ Download Filtered Data",
+    data=csv_data,
     file_name="filtered_dashboard_data.csv",
-    mime="text/csv",
+    mime="text/csv"
 )
 
-st.caption("Demo dataset is synthetic and included only to make the project reproducible.")
+
+# ---------------------------------------------------------
+# FOOTER
+# ---------------------------------------------------------
+st.divider()
+
+st.caption(
+    "Interactive Analytics Dashboard | "
+    "Python • Pandas • Plotly • Streamlit"
+)
